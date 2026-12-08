@@ -81,7 +81,8 @@ export default {
     }
 
     const ttl = isMarketHours() ? 60 : 600;
-    const cacheKey = new Request(`https://cache.local/api/options?symbol=${sym}&v=1`);
+    // v=2：旧版本把上游降级（OI 全 0）的结果也缓存过，改版本号让它们立即失效
+    const cacheKey = new Request(`https://cache.local/api/options?symbol=${sym}&v=2`);
     const cache = caches.default;
 
     const hit = await cache.match(cacheKey);
@@ -117,14 +118,23 @@ export default {
     } catch (e) {
       const msg = String((e && e.message) || e);
       const noData = msg.startsWith("no options data");
+      const degraded = msg.startsWith("degraded options data");
+      const rateLimited = msg.startsWith("rate limited by Yahoo");
       return json(
         {
-          error: noData ? `该代码没有可用的期权数据：${sym}` : msg,
+          error: noData
+            ? `该代码没有可用的期权数据：${sym}`
+            : degraded
+            ? `上游期权数据暂不可用（Yahoo 未提供未平仓量 OI，常见于美股深夜时段）：${sym}，请稍后再试`
+            : rateLimited
+            ? `上游 Yahoo 暂时限流，请稍后再试：${sym}`
+            : msg,
           symbol: sym,
+          degraded,
         },
-        noData ? 404 : 502,
+        noData ? 404 : degraded ? 503 : rateLimited ? 429 : 502,
         origin,
-        { "x-ms": String(Date.now() - started) }
+        { "x-ms": String(Date.now() - started), "cache-control": "no-store" }
       );
     }
   },

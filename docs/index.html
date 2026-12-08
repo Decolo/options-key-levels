@@ -232,6 +232,8 @@
   #statusMsg.err { color: var(--red); font-weight: 600; }
   #statusMsg.busy { color: var(--blue); }
   body.loading .chart-box { opacity: 0.45; transition: opacity 0.15s; }
+  /* 加载失败：整页置灰，提示旧图不可当当前数据读 */
+  body.stale .chart-box, body.stale .kpi, body.stale #playbookBar { opacity: 0.3; filter: grayscale(1); }
   /* 快捷标签改成紧凑胶囊（原样式是为 5 标的宽卡片设计的） */
   .ticker-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
   .ticker-tabs .t-btn { width: auto; padding: 6px 14px; border-radius: 999px; text-align: center; }

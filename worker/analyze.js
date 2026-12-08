@@ -93,8 +93,11 @@ function parseYmd(s) {
 
 // ── IV 清洗 ──────────────────────────────────────────────────────────────
 
+// 只用有真实报价（bid/ask > 0）的行。Yahoo 在无报价时给的 impliedVolatility 是占位值
+// （实测 1e-05 与 0.500005），混进去会让所有标的算出同一个假 IV。
 export function cleanAtmIv(optBlock, spot) {
-  const rows = [...(optBlock.calls || []), ...(optBlock.puts || [])];
+  const all = [...(optBlock.calls || []), ...(optBlock.puts || [])];
+  const rows = all.filter((r) => Number(r.bid || 0) > 0 || Number(r.ask || 0) > 0);
   let candidates = [];
   for (const row of rows) {
     const strike = Number(row.strike || 0);
@@ -119,7 +122,20 @@ export function cleanAtmIv(optBlock, spot) {
       }
     }
   }
-  return candidates.length ? pyRound(median(candidates) * 100, 1) : 25.0;
+  // 无可用报价 → null（不可用），不要回退成一个编造的默认值
+  return candidates.length ? pyRound(median(candidates) * 100, 1) : null;
+}
+
+// 单个到期日链的数据质量：OI 是否真的存在、有多少行带真实报价
+export function chainQuality(optBlock) {
+  const rows = [...((optBlock && optBlock.calls) || []), ...((optBlock && optBlock.puts) || [])];
+  let oi = 0;
+  let quoted = 0;
+  for (const r of rows) {
+    oi += Math.trunc(Number(r.openInterest || 0));
+    if (Number(r.bid || 0) > 0 || Number(r.ask || 0) > 0) quoted++;
+  }
+  return { rows: rows.length, oi, quoted };
 }
 
 // ── 到期日挑选 ───────────────────────────────────────────────────────────
@@ -276,9 +292,15 @@ export function analyzeHorizon(strikesMap, spot, bandPct, expLabels) {
     dist_pct: pyRound((arr[0] / spot - 1) * 100, 1),
   });
 
+  // 该窗口的 OI 是否真的存在。判定只看核心观察带（inBand）：
+  // 上游降级时尾部深度虚值区可能还残留几百张废单，用全链求和会把窗口误判成可用，
+  // 而核心带内 OI 全 0 时算出的支撑/阻力位就是假的。
+  const oiAvailable = coreC + coreP > 0;
+
   return {
     expiries: expLabels,
     band_pct: pyRound(bandPct * 100),
+    oi_available: oiAvailable,
     ceil_main: wall(ceilMain),
     ceil_near: wall(ceilNear),
     floor_main: wall(floorMain),
@@ -305,6 +327,13 @@ export async function getAuth() {
     headers: { "User-Agent": UA, Cookie: cookie },
   });
   const crumb = (await r2.text()).trim();
+  // Yahoo 限流时返回纯文本 "Too Many Requests"（长度 17，不含 <html>），
+  // 不拦下就会被当成合法 crumb 拼进 URL，后面所有请求都 401。
+  const rateLimited =
+    r2.status === 429 || /too many requests/i.test(crumb);
+  if (rateLimited) {
+    throw new Error(`rate limited by Yahoo (status ${r2.status})`);
+  }
   if (!crumb || crumb.length > 40 || crumb.toLowerCase().includes("<html")) {
     throw new Error(`crumb failed (status ${r2.status}): ${crumb.slice(0, 60)}`);
   }
@@ -439,6 +468,27 @@ export function assemble(sym, raw, today) {
   const [bw, bm] = BAND_CONFIG[sym] || BAND_DEFAULT;
   const labelOf = (e) => `${pad2(e.m)}/${pad2(e.d)}(${e.dte}天)`;
 
+  // 数据质量闸门：上游在部分时段（美股深夜 PREPRE）返回的链没有 OI、也没有报价，
+  // 这时算出的支撑/阻力位与 IV 都是假的。宁可报错，也不输出误导性价位。
+  // 逐窗口判定：Yahoo 是按到期日链降级的，近端链可能全 0 而远端链正常。
+  const oiOf = (exps) => exps.reduce((s, e) => s + chainQuality(chains.get(e.ts)).oi, 0);
+  if (oiOf(wExps) === 0 && oiOf(mExps) === 0) {
+    throw new Error(`degraded options data for ${sym}`);
+  }
+  // 窗口内只有尾部废单、核心带全 0 时，同样拒绝：此时没有任何可用价位
+  const probe = (exps, band) => {
+    const merged = mergeStrikes(chains, exps);
+    let s = 0;
+    for (const [k, v] of merged) {
+      if (k >= spot * (1 - band) && k <= spot * (1 + band)) s += v.c_oi + v.p_oi;
+    }
+    return s;
+  };
+  const [bw0, bm0] = BAND_CONFIG[sym] || BAND_DEFAULT;
+  if (probe(wExps, bw0) === 0 && probe(mExps, bm0) === 0) {
+    throw new Error(`degraded options data for ${sym}`);
+  }
+
   const shortData = analyzeHorizon(mergeStrikes(chains, wExps), spot, bw, wExps.map(labelOf));
   const swingData = analyzeHorizon(mergeStrikes(chains, mExps), spot, bm, mExps.map(labelOf));
 
@@ -448,13 +498,16 @@ export function assemble(sym, raw, today) {
     iv: cleanAtmIv(chains.get(e.ts), spot),
   }));
 
-  const frontIv = termCurve.length ? termCurve[0].iv : 25.0;
+  // 报价缺失时 IV 为 null：标记不可用，不回退成编造的默认值
+  const ivAvailable = termCurve.length > 0 && termCurve.every((p) => p.iv !== null);
+  const frontIv = termCurve.length ? termCurve[0].iv : null;
   const backIv = termCurve.length >= 2 ? termCurve[termCurve.length - 1].iv : frontIv;
-  const ivDiff = pyRound(frontIv - backIv, 1);
-  const isInverted = ivDiff > 2.5;
+  const isInverted = ivAvailable && pyRound(frontIv - backIv, 1) > 2.5;
 
   let regime;
-  if (isInverted && shortData.core_pc >= 1.2) {
+  if (!ivAvailable) {
+    regime = { tag: "⚪ IV 暂不可用（上游未提供期权报价）：仅按 OI 支撑位/阻力位观察", tone: "amber" };
+  } else if (isInverted && shortData.core_pc >= 1.2) {
     regime = { tag: "🔴 IV 倒挂 + 核心区 PCR 偏高：近端波动预期高，下方支撑易破", tone: "red" };
   } else if (isInverted) {
     regime = { tag: "🟠 IV 倒挂：近端波动预期放大，关键价位阻滞力下降", tone: "amber" };
@@ -474,6 +527,7 @@ export function assemble(sym, raw, today) {
     front_iv: frontIv,
     back_iv: backIv,
     iv_inverted: isInverted,
+    iv_available: ivAvailable,
     regime,
     short: shortData,
     swing: swingData,

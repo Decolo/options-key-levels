@@ -38,10 +38,13 @@ document.querySelectorAll('#wallModeSeg button').forEach(btn => {
 function renderKPIs(t, h) {
   const chgCls = t.chg_pct >= 0 ? 'up' : 'dn';
   const chgTxt = (t.chg_pct >= 0 ? '+' : '') + t.chg_pct.toFixed(2) + '%';
-  const nearFloorNote = h.floor_near.strike !== h.floor_main.strike
+  const oiOff = h.oi_available === false;
+  const nearFloorNote = oiOff ? 'OI 暂不可用'
+    : h.floor_near.strike !== h.floor_main.strike
     ? `近端支撑：${fmtPrice(h.floor_near.strike)} (${h.floor_near.dist_pct}%) · 最大 OI ${fmtWan(h.floor_main.oi)}`
     : `最大 OI ${fmtWan(h.floor_main.oi)}`;
-  const nearCeilNote = h.ceil_near.strike !== h.ceil_main.strike
+  const nearCeilNote = oiOff ? 'OI 暂不可用'
+    : h.ceil_near.strike !== h.ceil_main.strike
     ? `近端阻力：${fmtPrice(h.ceil_near.strike)} (+${h.ceil_near.dist_pct}%) · 最大 OI ${fmtWan(h.ceil_main.oi)}`
     : `最大 OI ${fmtWan(h.ceil_main.oi)}`;
 
@@ -53,22 +56,29 @@ function renderKPIs(t, h) {
     </div>
     <div class="kpi floor">
       <div class="kpi-label">🟢 下方支撑位（Put OI 最大行权价）</div>
-      <div class="kpi-val" style="color:#059669">${fmtPrice(h.floor_main.strike)} <span style="font-size:14px">(${h.floor_main.dist_pct}%)</span></div>
+      <div class="kpi-val" style="color:${oiOff ? '#94a3b8' : '#059669'}">${oiOff ? '暂不可用' : `${fmtPrice(h.floor_main.strike)} <span style="font-size:14px">(${h.floor_main.dist_pct}%)</span>`}</div>
       <div class="kpi-sub">${nearFloorNote}</div>
     </div>
     <div class="kpi ceil">
       <div class="kpi-label">🔴 上方阻力位（Call OI 最大行权价）</div>
-      <div class="kpi-val" style="color:#dc2626">${fmtPrice(h.ceil_main.strike)} <span style="font-size:14px">(+${h.ceil_main.dist_pct}%)</span></div>
+      <div class="kpi-val" style="color:${oiOff ? '#94a3b8' : '#dc2626'}">${oiOff ? '暂不可用' : `${fmtPrice(h.ceil_main.strike)} <span style="font-size:14px">(+${h.ceil_main.dist_pct}%)</span>`}</div>
       <div class="kpi-sub">${nearCeilNote}</div>
     </div>
     <div class="kpi state">
-      <div class="kpi-label">🧭 盘面状态（近端 IV ${t.front_iv}% · 远端 ${t.back_iv}%）</div>
+      <div class="kpi-label">🧭 盘面状态（${t.iv_available === false ? 'IV 暂不可用' : `近端 IV ${t.front_iv}% · 远端 IV ${t.back_iv}%`}）</div>
       <div class="kpi-val" style="font-size:16.5px; line-height:1.35; margin-top:3px">${t.regime.tag}</div>
-      <div class="kpi-sub">核心区 PCR（Put/Call 未平仓比）：<b>${h.core_pc}</b>（全链 ${h.full_pc}）</div>
+      <div class="kpi-sub">${oiOff ? '该周期 PCR 暂不可用（无 OI）' : `核心区 PCR（Put/Call 未平仓比）：<b>${h.core_pc}</b>（全链 ${h.full_pc}）`}</div>
     </div>
   `;
 
   const hzLabel = curHorizon === 'short' ? '短线账户（未来1-2周）' : '波段账户（未来1-2个月）';
+  if (h.oi_available === false) {
+    // 该窗口 OI 缺失：价位是假的，不给结论，只说明原因
+    document.getElementById('playbookBar').innerHTML =
+      `<b>⚠️ ${t.symbol} · ${hzLabel}暂不可用：</b>上游当前未提供该到期区间的未平仓量 OI（常见于美股深夜时段），` +
+      `此时算出的支撑位/阻力位没有依据，不要据此交易。可切换到另一个周期查看。`;
+    return;
+  }
   document.getElementById('playbookBar').innerHTML =
     `<b>📋 ${t.symbol} · ${hzLabel}结论：</b>现价 <b>$${t.spot.toFixed(2)}</b> 位于支撑位 <b>${fmtPrice(h.floor_main.strike)}</b> 与阻力位 <b>${fmtPrice(h.ceil_main.strike)}</b> 之间。` +
     `缩量回踩 <b>${h.floor_near.strike !== h.floor_main.strike ? fmtPrice(h.floor_near.strike) + '~' + fmtPrice(h.floor_main.strike) : fmtPrice(h.floor_main.strike)}</b> 观察支撑有效；反弹靠近 <b>${h.ceil_near.strike !== h.ceil_main.strike ? fmtPrice(h.ceil_near.strike) + '~' + fmtPrice(h.ceil_main.strike) : fmtPrice(h.ceil_main.strike)}</b> 留意阻力。` +
@@ -89,6 +99,16 @@ function renderChart1(t, h) {
   if (gb) gb.textContent = `短线 ±${t.short.band_pct}%、波段 ±${t.swing.band_pct}%`;
   document.getElementById('src1').textContent =
     `统计周期：${h.expiries.join(' + ')} · 核心观察带：现价 ±${h.band_pct}% · 行价右侧 PCR = 该价位 Put OI ÷ Call OI（红 >1.2 防守重 / 蓝 <0.85 追涨重 / 灰 均衡）`;
+
+  if (h.oi_available === false) {
+    // 该窗口无 OI：柱子全是 0，PCR 无意义，明确说明而不是画一张看着正常的空图
+    document.getElementById('exp1').innerHTML =
+      `<b>读法（暂不可用）：</b>上游当前未提供该到期区间的未平仓量 OI（常见于美股深夜时段），` +
+      `所有行权价的 OI 都是 0，图上的"最大阻力/最大支撑"标记没有依据。请切换到另一个周期，或等数据恢复。`;
+    c1.clear();
+    return;
+  }
+
   document.getElementById('exp1').innerHTML =
     `<b>读法：</b>${h.gate_note}<br/>每个行权价右侧的 PCR 是它自己的 Put/Call 比：红色表示该价位防守单更重，蓝色表示追涨单更重。`;
 
@@ -164,9 +184,27 @@ function renderChart1(t, h) {
 function renderChart2(t, h) {
   const dates = t.history.map(p => p.date);
   const closes = t.history.map(p => p.close);
-  const allVals = closes.concat([h.ceil_main.strike, h.floor_main.strike, h.ceil_near.strike, h.floor_near.strike]);
+  const oiOff = h.oi_available === false;
+  // OI 缺失时不画墙线：价格线本身是真实的，墙线是假的
+  const wallVals = oiOff ? [] : [h.ceil_main.strike, h.floor_main.strike, h.ceil_near.strike, h.floor_near.strike];
+  const allVals = closes.concat(wallVals);
   const yMin = Math.floor(Math.min(...allVals) * 0.97);
   const yMax = Math.ceil(Math.max(...allVals) * 1.03);
+
+  if (oiOff) {
+    document.getElementById('exp2').innerHTML =
+      `<b>读法（仅价格）：</b>上游当前未提供该到期区间的 OI，支撑位/阻力位画不出来，图中只有近 30 个交易日收盘价。`;
+    c2.setOption({
+      tooltip: { trigger: 'axis' },
+      grid: { left: 52, right: 92, top: 24, bottom: 38 },
+      xAxis: { type: 'category', data: dates, name: '近 30 个交易日', nameLocation: 'middle', nameGap: 24 },
+      yAxis: { type: 'value', min: yMin, max: yMax, splitLine: { lineStyle: { type: 'dashed' } } },
+      series: [{ name: '收盘价', type: 'line', smooth: true, data: closes,
+        lineStyle: { width: 3, color: '#1d4ed8' }, itemStyle: { color: '#1d4ed8' },
+        areaStyle: { color: 'rgba(37, 99, 235, 0.06)' } }]
+    }, true);
+    return;
+  }
 
   const rangePos = Math.round(((t.spot - h.floor_main.strike) / Math.max(0.01, h.ceil_main.strike - h.floor_main.strike)) * 100);
   document.getElementById('exp2').innerHTML =
@@ -215,9 +253,16 @@ function renderChart3(t, h) {
   let hottest = h.strike_bars[0];
   h.strike_bars.forEach(r => { if (r.tot_vol > hottest.tot_vol) hottest = r; });
 
-  document.getElementById('exp3').innerHTML =
-    `<b>读法：</b>最近一个交易日成交最活跃的行权价是 <b>${hottest.shortLabel}</b>（当日成交 <b>${fmtWan(hottest.tot_vol)}</b>，Volume/OI 比 <b>${hottest.fresh_pct}%</b>）。` +
-    (hottest.fresh_pct >= 35 ? '该价位当日换手充分，是当前真实的博弈位置。' : '整体以历史 OI 为主，近期新增博弈有限。');
+  if (h.oi_available === false) {
+    // Volume/OI 比在 OI=0 时是天文数字（实测 1770600%），不能当换手率读
+    document.getElementById('exp3').innerHTML =
+      `<b>读法（暂不可用）：</b>该到期区间当前无 OI 数据，Volume/OI 换手率无法计算（图上会显示成天文数字）。` +
+      `只有当日成交量 Volume 是真实的。`;
+  } else {
+    document.getElementById('exp3').innerHTML =
+      `<b>读法：</b>最近一个交易日成交最活跃的行权价是 <b>${hottest.shortLabel}</b>（当日成交 <b>${fmtWan(hottest.tot_vol)}</b>，Volume/OI 比 <b>${hottest.fresh_pct}%</b>）。` +
+      (hottest.fresh_pct >= 35 ? '该价位当日换手充分，是当前真实的博弈位置。' : '整体以历史 OI 为主，近期新增博弈有限。');
+  }
 
   c3.setOption({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
@@ -236,6 +281,21 @@ function renderChart4(t) {
   const xLabels = t.term_curve.map(p => p.label);
   const ivs = t.term_curve.map(p => p.iv);
   const color = t.iv_inverted ? '#dc2626' : '#059669';
+
+  if (t.iv_available === false) {
+    document.getElementById('exp4').innerHTML =
+      `<b>读法（暂不可用）：</b>上游当前未提供期权报价（bid/ask），隐含波动率 IV 无法计算。` +
+      `此时不要用 IV 判断突破概率，只看图1 的 OI 支撑位/阻力位。`;
+    c4.setOption({
+      tooltip: { trigger: 'axis' },
+      grid: { left: 52, right: 24, top: 28, bottom: 46 },
+      xAxis: { type: 'category', data: xLabels, name: '到期日（DTE，剩余天数）', nameLocation: 'middle', nameGap: 32, axisLabel: { fontSize: 11 } },
+      yAxis: { type: 'value', name: '年化 IV %', scale: true, splitLine: { lineStyle: { type: 'dashed' } } },
+      series: [{ name: '隐含波动率 IV', type: 'line', smooth: true, symbolSize: 8, data: ivs,
+        lineStyle: { width: 3.5, color: '#94a3b8' }, itemStyle: { color: '#94a3b8' } }]
+    }, true);
+    return;
+  }
 
   document.getElementById('exp4').innerHTML = t.iv_inverted
     ? `<b>读法（倒挂）：</b>近端 IV（<b>${t.front_iv}%</b>）高于远端 IV（<b>${t.back_iv}%</b>）。市场为近期大幅波动定价，近端小价位易被跳空跨过，以更外层的最大 OI 价位为准。`
@@ -311,6 +371,7 @@ async function loadTicker(sym) {
   }
   setStatus(`加载 ${sym} …`, 'busy');
   document.body.classList.add('loading');
+  document.body.classList.remove('stale');
   try {
     const res = await fetch(`${API}?symbol=${encodeURIComponent(sym)}`);
     const data = await res.json();
@@ -332,6 +393,9 @@ async function loadTicker(sym) {
     history.replaceState(null, '', u);
     renderAll();
   } catch (e) {
+    // 加载失败时把上一只标的的图置灰，避免把旧数据误读成当前标的
+    document.body.classList.add('stale');
+    document.getElementById('snapTime').textContent = `${sym} 加载失败，以下为上一只标的的旧图`;
     setStatus(`加载失败：${e.message}`, 'err');
   } finally {
     document.body.classList.remove('loading');

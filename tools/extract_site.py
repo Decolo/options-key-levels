@@ -107,6 +107,7 @@ async function loadTicker(sym) {
   }
   setStatus(`加载 ${sym} …`, 'busy');
   document.body.classList.add('loading');
+  document.body.classList.remove('stale');
   try {
     const res = await fetch(`${API}?symbol=${encodeURIComponent(sym)}`);
     const data = await res.json();
@@ -128,6 +129,9 @@ async function loadTicker(sym) {
     history.replaceState(null, '', u);
     renderAll();
   } catch (e) {
+    // 加载失败时把上一只标的的图置灰，避免把旧数据误读成当前标的
+    document.body.classList.add('stale');
+    document.getElementById('snapTime').textContent = `${sym} 加载失败，以下为上一只标的的旧图`;
     setStatus(`加载失败：${e.message}`, 'err');
   } finally {
     document.body.classList.remove('loading');
@@ -192,6 +196,8 @@ extra_css = """
   #statusMsg.err { color: var(--red); font-weight: 600; }
   #statusMsg.busy { color: var(--blue); }
   body.loading .chart-box { opacity: 0.45; transition: opacity 0.15s; }
+  /* 加载失败：整页置灰，提示旧图不可当当前数据读 */
+  body.stale .chart-box, body.stale .kpi, body.stale #playbookBar { opacity: 0.3; filter: grayscale(1); }
   /* 快捷标签改成紧凑胶囊（原样式是为 5 标的宽卡片设计的） */
   .ticker-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
   .ticker-tabs .t-btn { width: auto; padding: 6px 14px; border-radius: 999px; text-align: center; }
