@@ -34,7 +34,8 @@ check("健康数据可组装", healthy.iv_available === true,
 check("健康数据 OI 非零", healthy.short.strike_bars.some((b) => b.tot_oi > 0),
   `max tot_oi=${Math.max(...healthy.short.strike_bars.map((b) => b.tot_oi))}`);
 
-// 2. 降级链（模拟 Yahoo 深夜：OI 全 0、bid/ask 全 0、IV 占位）→ 必须抛错
+// 2. 降级链（模拟 Yahoo 深夜：OI 全 0、bid/ask 全 0、IV 占位）→ 不整体报错，
+//    但两个窗口都必须标 oi_available=false，IV 标不可用
 const degraded = new Map();
 for (const [ts, blk] of chains) {
   const strip = (rows) => rows.map((r) => ({
@@ -51,12 +52,26 @@ for (const [ts, blk] of chains) {
   });
 }
 let threw = null;
+let degBundle = null;
 try {
-  assemble(rec.sym, { meta, chains: degraded, chart }, rec.today);
+  degBundle = assemble(rec.sym, { meta, chains: degraded, chart }, rec.today);
 } catch (e) {
   threw = String(e.message || e);
 }
-check("降级链被拒绝", threw === `degraded options data for ${rec.sym}`, `threw=${threw}`);
+check("降级链：不整体报错（价格仍可用）", threw === null, `threw=${threw}`);
+if (degBundle) {
+  check("降级链：两窗口标不可用",
+    degBundle.short.oi_available === false && degBundle.swing.oi_available === false,
+    `short=${degBundle.short.oi_available} swing=${degBundle.swing.oi_available}`);
+  check("降级链：IV 标不可用", degBundle.iv_available === false && degBundle.front_iv === null,
+    `iv_available=${degBundle.iv_available} front_iv=${degBundle.front_iv}`);
+  check("降级链：顶层 oi_degraded 标记", degBundle.oi_degraded === true, `oi_degraded=${degBundle.oi_degraded}`);
+  check("降级链：现价与涨跌仍真实", degBundle.spot > 0 && typeof degBundle.chg_pct === "number",
+    `spot=${degBundle.spot} chg=${degBundle.chg_pct}`);
+  check("降级链：30日历史仍在", Array.isArray(degBundle.history) && degBundle.history.length > 0,
+    `history=${degBundle.history?.length} 天`);
+  check("降级链：regime 说明降级", degBundle.regime.tag.includes("暂不可用"), degBundle.regime.tag);
+}
 
 // 3. 占位 IV 不得被当成真值
 const spot = healthy.spot;
@@ -124,19 +139,27 @@ if (nearBundle) {
     `swing floor=${nearBundle.swing.floor_main.strike} oi=${nearBundle.swing.floor_main.oi}`);
 }
 
-// 8. 两个窗口都降级 → 必须整体报错
+// 8. 两个窗口都降级 → 不报错，两窗口都标不可用，顶层 oi_degraded=true
 const bothBad = new Map();
 for (const [ts, blk] of chains) {
   const strip = (rows) => rows.map((r) => ({ ...r, openInterest: 0 }));
   bothBad.set(ts, { ...blk, calls: strip(blk.calls || []), puts: strip(blk.puts || []) });
 }
 let bothThrew = null;
+let bothBundle = null;
 try {
-  assemble(rec.sym, { meta, chains: bothBad, chart }, rec.today);
+  bothBundle = assemble(rec.sym, { meta, chains: bothBad, chart }, rec.today);
 } catch (e) {
   bothThrew = String(e.message || e);
 }
-check("两窗口都降级：整体报错", bothThrew === `degraded options data for ${rec.sym}`, `threw=${bothThrew}`);
+check("两窗口都降级：不报错", bothThrew === null, `threw=${bothThrew}`);
+if (bothBundle) {
+  check("两窗口都降级：顶层 oi_degraded",
+    bothBundle.oi_degraded === true &&
+    bothBundle.short.oi_available === false &&
+    bothBundle.swing.oi_available === false,
+    `oi_degraded=${bothBundle.oi_degraded} short=${bothBundle.short.oi_available} swing=${bothBundle.swing.oi_available}`);
+}
 
 // 9. 线上实测场景：全链仍有尾部废单，但核心带内 OI 全 0 → 窗口必须标不可用
 const tailOnly = new Map();
@@ -156,9 +179,12 @@ try {
 } catch (e) {
   tailThrew = String(e.message || e);
 }
-check("仅尾部有 OI：整体报错或窗口标不可用",
-  tailThrew !== null || (tailBundle && tailBundle.short.oi_available === false && tailBundle.swing.oi_available === false),
-  `threw=${tailThrew} short=${tailBundle?.short.oi_available} swing=${tailBundle?.swing.oi_available}`);
+check("仅尾部有 OI：两窗口必须标不可用",
+  tailBundle !== null &&
+  tailBundle.short.oi_available === false &&
+  tailBundle.swing.oi_available === false &&
+  tailBundle.oi_degraded === true,
+  `threw=${tailThrew} short=${tailBundle?.short.oi_available} swing=${tailBundle?.swing.oi_available} oi_degraded=${tailBundle?.oi_degraded}`);
 
 const failed = results.filter((r) => !r.pass);
 console.log(`\n${results.length - failed.length}/${results.length} passed`);

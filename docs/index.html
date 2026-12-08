@@ -137,6 +137,19 @@
   }
   .playbook-bar b { color: var(--ink); }
 
+  .degraded-bar {
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-left: 4px solid var(--amber);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+    font-size: 13.5px;
+    color: #78350f;
+    line-height: 1.6;
+  }
+  .degraded-bar b { color: #92400e; }
+
   .grid {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
@@ -265,6 +278,7 @@
   </div>
 
   <div class="kpi-strip" id="kpiStrip"></div>
+  <div class="degraded-bar" id="degradedBar" style="display:none"></div>
   <div class="playbook-bar" id="playbookBar"></div>
 
   <div class="grid">

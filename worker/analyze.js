@@ -468,26 +468,11 @@ export function assemble(sym, raw, today) {
   const [bw, bm] = BAND_CONFIG[sym] || BAND_DEFAULT;
   const labelOf = (e) => `${pad2(e.m)}/${pad2(e.d)}(${e.dte}天)`;
 
-  // 数据质量闸门：上游在部分时段（美股深夜 PREPRE）返回的链没有 OI、也没有报价，
-  // 这时算出的支撑/阻力位与 IV 都是假的。宁可报错，也不输出误导性价位。
-  // 逐窗口判定：Yahoo 是按到期日链降级的，近端链可能全 0 而远端链正常。
-  const oiOf = (exps) => exps.reduce((s, e) => s + chainQuality(chains.get(e.ts)).oi, 0);
-  if (oiOf(wExps) === 0 && oiOf(mExps) === 0) {
-    throw new Error(`degraded options data for ${sym}`);
-  }
-  // 窗口内只有尾部废单、核心带全 0 时，同样拒绝：此时没有任何可用价位
-  const probe = (exps, band) => {
-    const merged = mergeStrikes(chains, exps);
-    let s = 0;
-    for (const [k, v] of merged) {
-      if (k >= spot * (1 - band) && k <= spot * (1 + band)) s += v.c_oi + v.p_oi;
-    }
-    return s;
-  };
-  const [bw0, bm0] = BAND_CONFIG[sym] || BAND_DEFAULT;
-  if (probe(wExps, bw0) === 0 && probe(mExps, bm0) === 0) {
-    throw new Error(`degraded options data for ${sym}`);
-  }
+  // 数据质量闸门：上游在部分时段（美股深夜 PREPRE）返回的链没有 OI、没有报价，
+  // 这时算出的支撑/阻力位与 IV 都是假的——但现价、涨跌幅、30 日收盘、成交量都是真的。
+  // 所以不整体拒绝：照常返回，由各窗口的 oi_available / iv_available 标记不可用部分，
+  // 前端只隐藏假的墙线与 IV，保留真实的价格与成交量。
+  // 只有连价格都取不到时才报错。
 
   const shortData = analyzeHorizon(mergeStrikes(chains, wExps), spot, bw, wExps.map(labelOf));
   const swingData = analyzeHorizon(mergeStrikes(chains, mExps), spot, bm, mExps.map(labelOf));
@@ -519,15 +504,26 @@ export function assemble(sym, raw, today) {
     regime = { tag: "🟢 期限结构正常 + 多空均衡：按支撑位/阻力位区间观察", tone: "green" };
   }
 
+  // 顶层降级标记：两个窗口的 OI 都不可用时为 true，前端据此给出整体说明
+  const oiDegraded = !shortData.oi_available && !swingData.oi_available;
+  if (oiDegraded) {
+    regime = {
+      tag: "⚪ 上游未提供期权 OI 与报价（美股深夜时段）：支撑位/阻力位与 IV 暂不可用，现价与成交量仍有效",
+      tone: "amber",
+    };
+  }
+
   return {
     symbol: sym,
     name: TICKER_LABELS[sym] || sym,
     spot: pyRound(spot, 2),
     chg_pct: chgPct,
+    market_state: quote.marketState || null,
     front_iv: frontIv,
     back_iv: backIv,
     iv_inverted: isInverted,
     iv_available: ivAvailable,
+    oi_degraded: oiDegraded,
     regime,
     short: shortData,
     swing: swingData,

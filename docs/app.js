@@ -71,6 +71,18 @@ function renderKPIs(t, h) {
     </div>
   `;
 
+  if (t.oi_degraded) {
+    // 顶层降级横幅：说明哪些可用、哪些不可用、什么时候恢复
+    document.getElementById('degradedBar').style.display = 'block';
+    document.getElementById('degradedBar').innerHTML =
+      `<b>⚠️ 期权 OI 与报价暂不可用</b>（上游 Yahoo 在美股深夜时段不提供，此时美东时间约 20:00–04:00）。` +
+      `<b>仍可用：</b>现价、涨跌幅、近 30 日走势、各行权价当日成交量。` +
+      `<b>不可用：</b>支撑位/阻力位、PCR、IV 期限结构。` +
+      `美股开盘（北京时间 22:30）后自动恢复。`;
+  } else {
+    document.getElementById('degradedBar').style.display = 'none';
+  }
+
   const hzLabel = curHorizon === 'short' ? '短线账户（未来1-2周）' : '波段账户（未来1-2个月）';
   if (h.oi_available === false) {
     // 该窗口 OI 缺失：价位是假的，不给结论，只说明原因
@@ -101,11 +113,32 @@ function renderChart1(t, h) {
     `统计周期：${h.expiries.join(' + ')} · 核心观察带：现价 ±${h.band_pct}% · 行价右侧 PCR = 该价位 Put OI ÷ Call OI（红 >1.2 防守重 / 蓝 <0.85 追涨重 / 灰 均衡）`;
 
   if (h.oi_available === false) {
-    // 该窗口无 OI：柱子全是 0，PCR 无意义，明确说明而不是画一张看着正常的空图
+    // 该窗口无 OI：OI 柱子全 0、PCR 无意义，但成交量是真的，改画 Call/Put 成交量分布
+    document.getElementById('src1').textContent =
+      `统计周期：${h.expiries.join(' + ')} · 核心观察带：现价 ±${h.band_pct}% · OI 暂不可用，图上为当日成交量分布`;
     document.getElementById('exp1').innerHTML =
-      `<b>读法（暂不可用）：</b>上游当前未提供该到期区间的未平仓量 OI（常见于美股深夜时段），` +
-      `所有行权价的 OI 都是 0，图上的"最大阻力/最大支撑"标记没有依据。请切换到另一个周期，或等数据恢复。`;
-    c1.clear();
+      `<b>读法（仅成交量）：</b>上游当前未提供该到期区间的未平仓量 OI（美股深夜时段），支撑位/阻力位算不出来。` +
+      `图中是各行权价的<b>当日成交量</b>（真实数据）：Call 成交集中在现价上方、Put 成交集中在现价下方，说明当日博弈重心在哪里。`;
+    const labels1 = h.strike_bars.map(r => r.shortLabel);
+    const cVol = h.strike_bars.map(r => +(r.c_vol / 10000).toFixed(2));
+    const pVol = h.strike_bars.map(r => +(r.p_vol / 10000).toFixed(2));
+    c1.setOption({
+      tooltip: {
+        trigger: 'axis', axisPointer: { type: 'shadow' },
+        formatter: (params) => {
+          const r = h.strike_bars[params[0].dataIndex];
+          return `${r.shortLabel}<br/>Call 成交：${fmtWan(r.c_vol)}<br/>Put 成交：${fmtWan(r.p_vol)}`;
+        }
+      },
+      legend: { data: ['Call 成交量', 'Put 成交量'], top: 0, itemWidth: 12, textStyle: { fontSize: 12 } },
+      grid: { left: 90, right: 24, top: 32, bottom: 38 },
+      xAxis: { type: 'value', name: '当日成交量（万张）', nameLocation: 'middle', nameGap: 24, splitLine: { lineStyle: { type: 'dashed' } } },
+      yAxis: { type: 'category', data: labels1, axisLabel: { fontSize: 11.5, fontWeight: 600 } },
+      series: [
+        { name: 'Call 成交量', type: 'bar', data: cVol, itemStyle: { color: '#2563eb', borderRadius: [0,4,4,0] } },
+        { name: 'Put 成交量', type: 'bar', data: pVol, itemStyle: { color: '#10b981', borderRadius: [0,4,4,0] } }
+      ]
+    }, true);
     return;
   }
 
@@ -254,15 +287,26 @@ function renderChart3(t, h) {
   h.strike_bars.forEach(r => { if (r.tot_vol > hottest.tot_vol) hottest = r; });
 
   if (h.oi_available === false) {
-    // Volume/OI 比在 OI=0 时是天文数字（实测 1770600%），不能当换手率读
+    // Volume 是真实的，OI 不是：只画 Volume，并说明换手率不可算（OI=0 时比值是天文数字）
     document.getElementById('exp3').innerHTML =
-      `<b>读法（暂不可用）：</b>该到期区间当前无 OI 数据，Volume/OI 换手率无法计算（图上会显示成天文数字）。` +
-      `只有当日成交量 Volume 是真实的。`;
-  } else {
-    document.getElementById('exp3').innerHTML =
-      `<b>读法：</b>最近一个交易日成交最活跃的行权价是 <b>${hottest.shortLabel}</b>（当日成交 <b>${fmtWan(hottest.tot_vol)}</b>，Volume/OI 比 <b>${hottest.fresh_pct}%</b>）。` +
-      (hottest.fresh_pct >= 35 ? '该价位当日换手充分，是当前真实的博弈位置。' : '整体以历史 OI 为主，近期新增博弈有限。');
+      `<b>读法（仅成交量）：</b>该到期区间当前无 OI 数据，Volume/OI 换手率无法计算。` +
+      `图中只有当日成交量 Volume，这是真实数据：成交最活跃的行权价是 <b>${hottest.shortLabel}</b>（当日成交 <b>${fmtWan(hottest.tot_vol)}</b>）。`;
+    c3.setOption({
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { data: ['当日成交量 Volume'], top: 0, textStyle: { fontSize: 12 } },
+      grid: { left: 54, right: 20, top: 34, bottom: 42 },
+      xAxis: { type: 'category', data: labels, name: '核心行权价位', nameLocation: 'middle', nameGap: 26, axisLabel: { interval: 0, rotate: 25, fontSize: 11 } },
+      yAxis: { type: 'value', name: '万张', splitLine: { lineStyle: { type: 'dashed' } } },
+      series: [
+        { name: '当日成交量 Volume', type: 'bar', data: newVol, itemStyle: { color: '#f59e0b', borderRadius: [4,4,0,0] } }
+      ]
+    }, true);
+    return;
   }
+
+  document.getElementById('exp3').innerHTML =
+    `<b>读法：</b>最近一个交易日成交最活跃的行权价是 <b>${hottest.shortLabel}</b>（当日成交 <b>${fmtWan(hottest.tot_vol)}</b>，Volume/OI 比 <b>${hottest.fresh_pct}%</b>）。` +
+    (hottest.fresh_pct >= 35 ? '该价位当日换手充分，是当前真实的博弈位置。' : '整体以历史 OI 为主，近期新增博弈有限。');
 
   c3.setOption({
     tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
