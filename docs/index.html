@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>美股期权关键价位看板 · OI 支撑/阻力 · 双账户版</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --card: #ffffff;
+    --ink: #14181f;
+    --sub: #5a6577;
+    --line: #e4e8f0;
+    --blue: #2563eb;
+    --red: #dc2626;
+    --green: #059669;
+    --amber: #d97706;
+    --purple: #7c3aed;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    line-height: 1.55;
+    padding: 22px 20px 46px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1260px; margin: 0 auto; }
+
+  .top-bar {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 18px 22px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+  }
+  .title-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .title-row h1 { font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+  .meta-note { font-size: 12.5px; color: var(--sub); }
+
+  .controls-row {
+    display: block;
+  }
+  .ticker-tabs {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 900px) {
+    .ticker-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .t-btn {
+    border: 1.5px solid var(--line);
+    background: #f8fafc;
+    border-radius: 12px;
+    padding: 8px 12px;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s;
+    width: 100%;
+  }
+  .t-btn:hover { border-color: #cbd5e1; background: #ffffff; }
+  .t-btn.active {
+    border-color: var(--blue);
+    background: #eff6ff;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.12);
+  }
+  .t-sym { font-size: 15px; font-weight: 700; color: var(--ink); display: flex; justify-content: space-between; gap: 6px; }
+  .t-sub { font-size: 11.5px; color: var(--sub); margin-top: 2px; }
+  .up { color: #059669; font-weight: 600; }
+  .dn { color: #dc2626; font-weight: 600; }
+
+  .horizon-switch {
+    display: inline-flex;
+    background: #f1f5f9;
+    padding: 4px;
+    border-radius: 12px;
+    gap: 4px;
+    align-items: center;
+  }
+  .h-btn {
+    border: none;
+    background: transparent;
+    padding: 9px 14px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #475569;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .h-btn.active {
+    background: var(--ink);
+    color: #ffffff;
+    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.18);
+  }
+
+  /* KPI Strip */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+  .kpi-label { font-size: 12px; color: var(--sub); font-weight: 600; margin-bottom: 4px; }
+  .kpi-val { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+  .kpi-sub { font-size: 12px; color: var(--sub); margin-top: 3px; }
+  .kpi.floor { border-left: 4px solid var(--green); }
+  .kpi.ceil { border-left: 4px solid var(--red); }
+  .kpi.spot { border-left: 4px solid var(--blue); }
+  .kpi.state { border-left: 4px solid var(--amber); }
+
+  .playbook-bar {
+    background: #ffffff;
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--blue);
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: 13.5px;
+    color: #1e293b;
+  }
+  .playbook-bar b { color: var(--ink); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin-bottom: 18px;
+  }
+  @media (max-width: 940px) {
+    .kpi-strip, .grid { grid-template-columns: 1fr !important; }
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.025);
+  }
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
+  .card-title { font-size: 15.5px; font-weight: 700; }
+  .card-src { font-size: 12px; color: var(--sub); margin-top: 2px; }
+  .seg {
+    display: inline-flex;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 8px;
+    gap: 2px;
+  }
+  .seg button {
+    border: none;
+    background: transparent;
+    font-size: 12px;
+    font-weight: 600;
+    color: #475569;
+    padding: 4px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .seg button.active {
+    background: #ffffff;
+    color: var(--ink);
+    box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  .chart-box { width: 100%; height: 295px; }
+  .explain {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+    font-size: 13px;
+    color: #334155;
+  }
+  .caveat {
+    margin-top: 6px;
+    font-size: 12px;
+    color: #b45309;
+    background: #fffbeb;
+    padding: 6px 10px;
+    border-radius: 8px;
+  }
+  .footer-cmd {
+    text-align: center;
+    font-size: 12px;
+    color: var(--sub);
+    margin-top: 8px;
+  }
+  code {
+    background: #e2e8f0;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .sym-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .sym-row input {
+    width: 190px; padding: 7px 11px; font-size: 14px; font-weight: 600;
+    border: 1px solid var(--line); border-radius: 9px; background: #fff; color: var(--ink);
+    text-transform: uppercase;
+  }
+  .sym-row input:focus { outline: 2px solid rgba(37, 99, 235, 0.35); border-color: var(--blue); }
+  .sym-row button {
+    padding: 7px 16px; font-size: 13px; font-weight: 700; border: none; border-radius: 9px;
+    background: var(--ink); color: #fff; cursor: pointer;
+  }
+  .sym-row button:hover { background: #000; }
+  #statusMsg { font-size: 12.5px; color: var(--sub); }
+  #statusMsg.err { color: var(--red); font-weight: 600; }
+  #statusMsg.busy { color: var(--blue); }
+  body.loading .chart-box { opacity: 0.45; transition: opacity 0.15s; }
+  /* 快捷标签改成紧凑胶囊（原样式是为 5 标的宽卡片设计的） */
+  .ticker-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .ticker-tabs .t-btn { width: auto; padding: 6px 14px; border-radius: 999px; text-align: center; }
+  .ticker-tabs .t-sym { font-size: 13.5px; justify-content: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top-bar">
+    <div class="title-row">
+      <div>
+        <h1>🎯 美股期权关键价位看板（OI 支撑位 / 阻力位 · 突破加速点）</h1>
+        <div class="meta-note">数据快照：<span id="snapTime">—</span> · 数据源：Yahoo 期权链（延迟 15 分钟）</div>
+      </div>
+      <div class="horizon-switch" id="horizonSwitch">
+        <button class="h-btn active" data-h="short">⚡ 短线账户（未来 1-2 周）</button>
+        <button class="h-btn" data-h="swing">🧭 波段账户（未来 1-2 个月）</button>
+      </div>
+    </div>
+    <div class="controls-row">
+      <div class="sym-row">
+      <input id="symInput" type="text" placeholder="输入美股代码，如 AAPL" maxlength="10" autocomplete="off" spellcheck="false" />
+      <button id="goBtn">查看</button>
+      <span id="statusMsg"></span>
+    </div>
+    <div class="ticker-tabs" id="tickerTabs"></div>
+    </div>
+  </div>
+
+  <div class="kpi-strip" id="kpiStrip"></div>
+  <div class="playbook-bar" id="playbookBar"></div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">1. 关键价位未平仓量分布（OI）</div>
+          <div class="card-src" id="src1"></div>
+        </div>
+        <div class="seg" id="wallModeSeg">
+          <button class="active" data-m="core">核心区间（现价 ±带宽）</button>
+          <button data-m="zones">全链分档（查 PCR 背离）</button>
+        </div>
+      </div>
+      <div id="chart1" class="chart-box"></div>
+      <div class="explain" id="exp1"></div>
+      <div class="caveat">⚠️ 局限：缩量靠近支撑/阻力位易回落或反弹；带量突破后，做市商的对冲盘被迫顺向追单（Gamma 效应），原价位由阻力转为助推。免费期权链不含买卖方向，无法区分主动买入与卖出。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">2. 近 30 日收盘价 × OI 支撑位/阻力位投影</div>
+          <div class="card-src">把 OI 算出的阻力位与支撑位画在日线上，看现价离关键价位多远</div>
+        </div>
+      </div>
+      <div id="chart2" class="chart-box"></div>
+      <div class="explain" id="exp2"></div>
+      <div class="caveat">⚠️ 局限：若 OI 关键价位与近一个月的前高/前低重合，该价位的阻滞与突破力度通常更强。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">3. 关键价位活跃度验证（当日成交量 Volume vs 未平仓量 OI）</div>
+          <div class="card-src">橙柱 = 当日成交量；Volume/OI 比越高，存量换手越充分</div>
+        </div>
+      </div>
+      <div id="chart3" class="chart-box"></div>
+      <div class="explain" id="exp3"></div>
+      <div class="caveat">⚠️ 局限：周末或休市日取最近一个交易日数据。OI 高而当日成交极少的价位是历史遗留单，参考价值低。本图把 Call 与 Put 合并计算，只反映活跃度，不反映多空方向。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <div class="card-title">4. IV 期限结构（近端与远端隐含波动率对比）</div>
+          <div class="card-src">正常：近端 IV < 远端 IV · 倒挂：近端 IV > 远端 IV</div>
+        </div>
+      </div>
+      <div id="chart4" class="chart-box"></div>
+      <div class="explain" id="exp4"></div>
+      <div class="caveat">⚠️ 局限：倒挂常见于财报周、议息周、数据周。IV 衡量波动预期，不指示涨跌方向，方向需看图1 的 PCR 与 OI 分布。</div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px">
+    <div class="card-head">
+      <div>
+        <div class="card-title">术语表</div>
+        <div class="card-src">本看板用到的专业名词</div>
+      </div>
+    </div>
+    <div class="explain" style="border-top:none; padding-top:0">
+      <b>Call（看涨期权）</b>：约定以行权价买入正股的权利。<b>Put（看跌期权）</b>：约定以行权价卖出正股的权利。<br/>
+      <b>行权价 Strike</b>：期权合约约定的买卖价格。<br/>
+      <b>未平仓量 OI（Open Interest）</b>：当前尚未平仓的合约张数，代表存量。<b>成交量 Volume</b>：当日成交张数，代表增量。<br/>
+      <b>隐含波动率 IV（Implied Volatility）</b>：由期权价格反推的年化波动率，即市场为未来波动支付的溢价。<b>IV 期限结构</b>：不同到期日的 IV 连成的曲线，近端高于远端称为倒挂。<br/>
+      <b>PCR（Put/Call Ratio）</b>：Put 与 Call 的数量比，本看板按未平仓量计算。>1.2 表示防守单更重，<0.85 表示追涨单更重。<br/>
+      <b>支撑位 / 阻力位</b>：Put OI 或 Call OI 最大的行权价。价格接近时形成买盘（支撑）或卖盘（阻力）。<br/>
+      <b>做市商对冲 / Gamma 效应</b>：做市商卖出期权后需在正股上反向买卖来对冲，价格越接近行权价对冲量越大。放量突破关键价位后，对冲方向反转，原价位由阻力转为助推，即标题里的“突破加速点”。<br/>
+      <b>Volume/OI 比</b>：当日成交量 ÷ 未平仓量，衡量该价位存量换手是否充分。<br/>
+      <b>IV 期限结构倒挂</b>：近端 IV 高于远端 IV，常见于财报、议息、数据发布前。<br/>
+      <b>跳空</b>：开盘价直接跳过某一价位，中间没有成交。<br/>
+      <b>分位</b>：现价在“支撑位到阻力位”区间中的位置，0% 贴支撑，100% 贴阻力。<br/>
+      <b>带宽</b>：核心观察带的宽度，按标的波动设定（SPY 最窄 ±6%，SOXL 最宽 ±24%）。当前标的：<span id="glossBand">—</span>。<br/>
+      <b>DTE</b>：距到期日的剩余天数。<b>深度虚值 Deep OTM</b>：行权价远离现价的合约。
+    </div>
+  </div>
+
+  <div class="footer-cmd">
+    数据源：Cloudflare Worker → Yahoo Finance 期权链（报价延迟 15 分钟；OI 为交易所日终结算数据，盘中不更新）
+  </div>
+
+</div>
+
+<script src="vendor/echarts.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
